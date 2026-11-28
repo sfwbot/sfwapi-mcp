@@ -1,0 +1,70 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.sfwapi/mcp",
+  "title": "SFW API",
+  "description": "NSFW and nudity detection for images, GIFs and videos: 0-3 content levels and policy verdicts.",
+  "version": "0.1.2",
+  "websiteUrl": "https://sfwapi.dev/mcp",
+  "icons": [
+    {
+      "src": "https://sfwapi.dev/icons/192.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "192x192"
+      ]
+    },
+    {
+      "src": "https://sfwapi.dev/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@sfwapi/mcp",
+      "version": "0.1.2",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SFWAPI_API_KEY",
+          "description": "Your SFW API key (sk_live_...). Get a free one at https://sfwapi.dev/console",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.sfwapi.dev/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Your SFW API key as a bearer token: Bearer sk_live_...",
+          "value": "Bearer {api_key}",
+          "variables": {
+            "api_key": {
+              "description": "Your SFW API key (sk_live_...)",
+              "isRequired": true,
+              "isSecret": true,
+              "format": "string"
+            }
+          },
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/sfwbot/sfwapi-mcp",
+    "source": "github"
+  }
+}

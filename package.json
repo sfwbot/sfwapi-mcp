@@ -1,0 +1,74 @@
+{
+  "name": "@sfwapi/mcp",
+  "version": "0.1.2",
+  "description": "MCP server for the SFW API: NSFW and nudity detection tools (analyze_url, analyze_file) for Claude, Cursor, VS Code and other MCP clients",
+  "license": "MIT",
+  "type": "module",
+  "mcpName": "dev.sfwapi/mcp",
+  "homepage": "https://sfwapi.dev/mcp",
+  "bugs": {
+    "url": "https://github.com/sfwbot/sfwapi-mcp/issues",
+    "email": "support@sfwapi.dev"
+  },
+  "author": {
+    "name": "SFW API",
+    "url": "https://sfwapi.dev"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "claude-code",
+    "cursor",
+    "nudity-detection",
+    "nsfw",
+    "nsfw-detection",
+    "content-moderation",
+    "image-moderation",
+    "video-moderation",
+    "sfwapi"
+  ],
+  "bin": {
+    "sfwapi-mcp": "./dist/stdio.js"
+  },
+  "exports": {
+    "./tools": {
+      "types": "./src/tools.ts",
+      "default": "./src/tools.ts"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./package.json": "./package.json"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@sfwapi/contracts": "workspace:*",
+    "@sfwapi/sdk": "workspace:*",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1",
+    "zod": "^4.6.7",
+    "@types/node": "^24.0.0"
+  },
+  "packageManager": "pnpm@12.23.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sfwbot/sfwapi-mcp.git"
+  }
+}

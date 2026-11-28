@@ -1,0 +1,114 @@
+name: Publish
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+    inputs:
+      dry_run: { description: 'Build and validate without publishing', required: false, default: false, type: boolean }
+permissions: { contents: read }
+concurrency: { group: publish-mcp, cancel-in-progress: false }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      npm: ${{ steps.c.outputs.npm }}
+      registry: ${{ steps.c.outputs.registry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24 }
+      - id: c
+        run: |
+          v=$(node -p "require('./package.json').version")
+          rv=$(node -p "require('./server.json').version")
+          need_npm=$(npm view "@sfwapi/mcp@$v" version >/dev/null 2>&1 && echo false || echo true)
+          need_reg=$(curl -fsS "https://registry.modelcontextprotocol.io/v0.1/servers?search=dev.sfwapi/mcp" 2>/dev/null | node -e '
+            const want = process.argv[1];
+            const d = JSON.parse(require("fs").readFileSync(0,"utf8"));
+            const ok = (d.servers ?? []).map(s => s.server ?? s).some(s => s.name === "dev.sfwapi/mcp" && s.version === want);
+            process.exit(ok ? 0 : 1);
+          ' "$rv" 2>/dev/null && echo false || echo true)
+          echo "npm=$need_npm" >> "$GITHUB_OUTPUT"
+          echo "registry=$need_reg" >> "$GITHUB_OUTPUT"
+          echo "Pending: npm=$need_npm ($v), registry=$need_reg ($rv)"
+
+  publish-npm:
+    needs: check
+    if: needs.check.outputs.npm == 'true' || inputs.dry_run == true
+    runs-on: ubuntu-latest
+    environment: publish
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 12.23.0 }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24, registry-url: 'https://registry.npmjs.org' }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @sfwapi/sdk build && pnpm typecheck && pnpm test && pnpm build
+      - name: Pack and publish @sfwapi/mcp (OIDC)
+        env: { DRY_RUN: "${{ inputs.dry_run || false }}" }
+        run: |
+          set -euo pipefail
+          out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+          pnpm pack --pack-destination "$out" >/dev/null
+          [[ "$DRY_RUN" == "true" ]] && { echo "Dry run: packed $(ls "$out")"; exit 0; }
+          npm publish "$out"/*.tgz --access public
+
+  publish-registry:
+    needs: [check, publish-npm]
+    if: always() && (needs.check.outputs.registry == 'true' || inputs.dry_run == true) && (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: publish
+    timeout-minutes: 10
+    permissions: { contents: read }
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.17
+      MCP_PUBLISHER_SHA256: 4fbfe8236becd291a7a37b3e2cd7d5a6171ecf25c62a47f4fe92ef9b92007f9b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24 }
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+          url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL "$url" -o "$tmp/mcp-publisher.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  $tmp/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/mcp-publisher.tar.gz" -C "$tmp" mcp-publisher
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 755 "$tmp/mcp-publisher" "$RUNNER_TEMP/bin/mcp-publisher"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Validate and publish dev.sfwapi/mcp
+        env:
+          DRY_RUN: "${{ inputs.dry_run || false }}"
+          MCP_DNS_PRIVATE_KEY: "${{ secrets.MCP_DNS_PRIVATE_KEY }}"
+        run: |
+          set -euo pipefail
+          mcp-publisher validate server.json
+          [[ "$DRY_RUN" == "true" ]] && { echo "Dry run: server.json valid."; exit 0; }
+          if [[ -z "$MCP_DNS_PRIVATE_KEY" ]]; then
+            echo "::notice::Skipping MCP Registry publish: MCP_DNS_PRIVATE_KEY is not set."
+            exit 0
+          fi
+          ver=$(node -p "require('./server.json').version")
+          waited=0
+          while ! npm view "@sfwapi/mcp@$ver" version >/dev/null 2>&1; do
+            ((waited >= 180)) && { echo "@sfwapi/mcp@$ver not yet visible on npm after 180s" >&2; exit 1; }
+            sleep 10; waited=$((waited + 10))
+          done
+          if [[ "$MCP_DNS_PRIVATE_KEY" == *"-----BEGIN"* ]]; then
+            priv_hex=$(printf '%s\n' "$MCP_DNS_PRIVATE_KEY" | openssl pkey -noout -text | grep -A3 "priv:" | tail -n +2 | tr -d ' :\n')
+          else
+            priv_hex=$(printf '%s' "$MCP_DNS_PRIVATE_KEY" | tr -d ' :\n\r')
+          fi
+          echo "::add-mask::$priv_hex"
+          mcp-publisher login dns --domain sfwapi.dev --private-key "$priv_hex"
+          unset priv_hex
+          mcp-publisher publish server.json
