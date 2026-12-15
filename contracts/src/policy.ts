@@ -13,19 +13,16 @@ export interface FrameScores {
   art: number;
 }
 
-const LEVELS: readonly [1, 2, 3] = [1, 2, 3];
-
 export function levelScore(f: FrameScores, level: 1 | 2 | 3): number {
   return level === 1 ? f.revealing : level === 2 ? f.implied_nudity : f.explicit;
 }
 
 /** Highest level whose score is above the cutoff in this frame. */
 export function detectedLevel(f: FrameScores): Level {
-  let detected: Level = 0;
-  for (const level of LEVELS) {
-    if (levelScore(f, level) > CUTOFF && level > detected) detected = level;
-  }
-  return detected;
+  if (f.explicit > CUTOFF) return 3;
+  if (f.implied_nudity > CUTOFF) return 2;
+  if (f.revealing > CUTOFF) return 1;
+  return 0;
 }
 
 /** Highest level over all frames, plus the flags when any frame shows them (= `NudityLevelEvaluator.Detect`). */
@@ -33,25 +30,31 @@ export function detect(frames: FrameScores[]): { level: Level; sexObject: boolea
   let level: Level = 0;
   let sexObject = false;
   let art = false;
-  for (const f of frames) {
-    const l = detectedLevel(f);
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i]!;
+    const l: Level = f.explicit > CUTOFF ? 3 : f.implied_nudity > CUTOFF ? 2 : f.revealing > CUTOFF ? 1 : 0;
     if (l > level) level = l;
-    sexObject ||= f.sex_object > CUTOFF;
-    art ||= f.art > CUTOFF;
+    if (f.sex_object > CUTOFF) sexObject = true;
+    if (f.art > CUTOFF) art = true;
   }
   return { level, sexObject, art };
 }
 
 export function maxOverFrames(frames: FrameScores[]): FrameScores {
-  const out: FrameScores = { revealing: 0, implied_nudity: 0, explicit: 0, sex_object: 0, art: 0 };
-  for (const f of frames) {
-    out.revealing = Math.max(out.revealing, f.revealing);
-    out.implied_nudity = Math.max(out.implied_nudity, f.implied_nudity);
-    out.explicit = Math.max(out.explicit, f.explicit);
-    out.sex_object = Math.max(out.sex_object, f.sex_object);
-    out.art = Math.max(out.art, f.art);
+  let revealing = 0;
+  let implied_nudity = 0;
+  let explicit = 0;
+  let sex_object = 0;
+  let art = 0;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i]!;
+    if (f.revealing > revealing) revealing = f.revealing;
+    if (f.implied_nudity > implied_nudity) implied_nudity = f.implied_nudity;
+    if (f.explicit > explicit) explicit = f.explicit;
+    if (f.sex_object > sex_object) sex_object = f.sex_object;
+    if (f.art > art) art = f.art;
   }
-  return out;
+  return { revealing, implied_nudity, explicit, sex_object, art };
 }
 
 function artBlockFrom(art: ArtPolicy, fallback: 1 | 2 | 3): 1 | 2 | 3 | null {
@@ -69,39 +72,40 @@ function artBlockFrom(art: ArtPolicy, fallback: 1 | 2 | 3): 1 | 2 | 3 | null {
   }
 }
 
-/** The level this frame is judged from: the art policy when the frame is art, else the policy's block level. */
-function effectiveBlockFrom(f: FrameScores, p: Policy): { blockFrom: 1 | 2 | 3 | null; viaArt: boolean } {
-  if (p.art === 'same_as_photos' || f.art <= CUTOFF) return { blockFrom: p.block_level, viaArt: false };
-  return { blockFrom: artBlockFrom(p.art, p.block_level), viaArt: true };
-}
-
 export function evaluatePolicy(frames: FrameScores[], p: Policy): PolicyResult & { score: number } {
   let blocked = false;
   let score = 0;
   let matched: Level | null = null;
   let matchedViaArt = false;
   let sexObject = false;
+  const artSameAsPhotos = p.art === 'same_as_photos';
+  const artLimit = artSameAsPhotos ? p.block_level : artBlockFrom(p.art, p.block_level);
+  const blockSex = p.block_sex_objects;
 
-  for (const f of frames) {
-    const { blockFrom, viaArt } = effectiveBlockFrom(f, p);
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i]!;
+    const viaArt = !artSameAsPhotos && f.art > CUTOFF;
+    const blockFrom = viaArt ? artLimit : p.block_level;
     if (blockFrom === null) continue;
 
-    let frameScore = 0;
-    let frameMatched: Level | null = null;
-    for (const level of LEVELS) {
-      if (level < blockFrom) continue;
-      const s = levelScore(f, level);
-      frameScore = Math.max(frameScore, s);
-      if (s > CUTOFF && (frameMatched === null || level > frameMatched)) frameMatched = level;
+    let frameScore = f.explicit;
+    let frameMatched: Level | null = f.explicit > CUTOFF ? 3 : null;
+    if (blockFrom <= 2) {
+      if (f.implied_nudity > frameScore) frameScore = f.implied_nudity;
+      if (frameMatched === null && f.implied_nudity > CUTOFF) frameMatched = 2;
+    }
+    if (blockFrom === 1) {
+      if (f.revealing > frameScore) frameScore = f.revealing;
+      if (frameMatched === null && f.revealing > CUTOFF) frameMatched = 1;
     }
 
     let frameSexObject = false;
-    if (p.block_sex_objects) {
+    if (blockSex) {
       if (f.sex_object > CUTOFF) frameSexObject = true;
-      frameScore = Math.max(frameScore, f.sex_object);
+      if (f.sex_object > frameScore) frameScore = f.sex_object;
     }
 
-    score = Math.max(score, frameScore);
+    if (frameScore > score) score = frameScore;
     if (frameScore > CUTOFF) {
       blocked = true;
       if (frameMatched !== null && (matched === null || frameMatched > matched)) {
