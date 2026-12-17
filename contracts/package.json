@@ -17,6 +17,6 @@
     "test": "echo no tests"
   },
   "dependencies": {
-    "@hono/zod-openapi": "^1.6.3"
+    "@hono/zod-openapi": "^1.6.4"
   }
 }

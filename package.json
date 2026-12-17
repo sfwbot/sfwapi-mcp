@@ -56,8 +56,8 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@sfwapi/contracts": "workspace:*",
     "@sfwapi/sdk": "workspace:*",
     "tsup": "^9.0.0",
